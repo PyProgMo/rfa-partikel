@@ -1,6 +1,9 @@
 # Private Notizen, gehören nicht ins öffentliche Repo
 HANDOVER.md
 
+# Probelauf (python main.py --schnell)
+ergebnisse_schnell/
+
 # Python
 .venv/
 __pycache__/

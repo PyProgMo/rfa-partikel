@@ -1,7 +1,8 @@
 """Alles in einem Lauf: Daten simulieren, CNN und Random Forest trainieren, vergleichen.
 
-    python main.py             voller Lauf (auf 2 CPU-Kernen ca. 15 min)
-    python main.py --schnell   kleiner Probelauf (ca. 1 min)
+    python main.py                    voller Lauf (auf 2 CPU-Kernen ca. 15 min) -> ergebnisse/
+    python main.py --schnell          kleiner Probelauf (ca. 1 min) -> ergebnisse_schnell/
+    python main.py --ausgabe ORDNER   Ergebnisse und Abbildungen in einen eigenen Ordner
 """
 import argparse
 import json
@@ -15,6 +16,7 @@ import modelle as mo
 from physik import FOLIE, GUMMI
 
 AUSGABE = Path(__file__).parent / "ergebnisse"
+AUSGABE_SCHNELL = Path(__file__).parent / "ergebnisse_schnell"   # damit der Probelauf den vollen Lauf nicht überschreibt
 MESSZEIT_TRAINING = (0.002, 0.05)          # 2 bis 50 ms: ein Modell für viele Bandtempi
 MESSZEITEN_TEST = [0.002, 0.010, 0.050]
 GROESSEN = [0.1, 0.2, 0.3, 0.5, 1.0, 2.0, 3.0]     # Klassengrenzen in mm
@@ -78,23 +80,28 @@ def experiment(name, band_material, messzeiten, groesse, epochen, seeds):
     return bericht, rohdaten, netze[0]
 
 
-def main(schnell=False):
-    AUSGABE.mkdir(exist_ok=True)
+def main(schnell=False, ausgabe=None):
+    """Rechnet alles und gibt den Ordner zurück, in dem die Ergebnisse liegen."""
+    ausgabe = Path(ausgabe or (AUSGABE_SCHNELL if schnell else AUSGABE))
+    ausgabe.mkdir(parents=True, exist_ok=True)
     gross = dict(train=120, val=20, test=40, vorlagen=320)       # Zahl der Läufe à 250 Körner
     klein = dict(train=16, val=4, test=8, vorlagen=20)
     g, epochen, seeds = (klein, 4, 1) if schnell else (gross, 12, 3)
     folie, roh, netz = experiment("Dünne Folie", FOLIE, MESSZEITEN_TEST, g, epochen, seeds)
     gummi, _, _ = experiment("Gummiband", GUMMI, [0.010], g, epochen, 1)
     ergebnis = {"klassen": fb.KLASSEN, "groessen_mm": GROESSEN, "folie": folie, "gummi": gummi}
-    (AUSGABE / "ergebnisse.json").write_text(json.dumps(ergebnis, indent=1, ensure_ascii=False))
-    np.savez_compressed(AUSGABE / "vorhersagen.npz", **roh)
-    torch.save(netz.state_dict(), AUSGABE / "cnn.pt")
-    return ergebnis
+    (ausgabe / "ergebnisse.json").write_text(json.dumps(ergebnis, indent=1, ensure_ascii=False))
+    np.savez_compressed(ausgabe / "vorhersagen.npz", **roh)
+    torch.save(netz.state_dict(), ausgabe / "cnn.pt")
+    return ausgabe
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
-    p.add_argument("--schnell", action="store_true")
-    main(p.parse_args().schnell)
+    p.add_argument("--schnell", action="store_true", help="kleiner Probelauf")
+    p.add_argument("--ausgabe", metavar="ORDNER", help="Zielordner (sonst ergebnisse/ bzw. ergebnisse_schnell/)")
+    a = p.parse_args()
+    ordner = main(a.schnell, a.ausgabe)
     import abbildungen
-    abbildungen.alle()
+    abbildungen.alle(ordner)
+    print(f"\nGespeichert in {ordner}")

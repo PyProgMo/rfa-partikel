@@ -1,4 +1,9 @@
-"""Zeichnet die drei Abbildungen aus den gespeicherten Ergebnissen."""
+"""Zeichnet die drei Abbildungen aus den gespeicherten Ergebnissen.
+
+    python abbildungen.py                    aus ergebnisse/
+    python abbildungen.py --ausgabe ORDNER   aus einem anderen Ergebnisordner
+"""
+import argparse
 import json
 from pathlib import Path
 
@@ -120,14 +125,18 @@ def fig_verwechslung(daten, roh):
     return fig
 
 
-def alle():
-    daten = json.loads((ORDNER / "ergebnisse.json").read_text())
-    roh = np.load(ORDNER / "vorhersagen.npz")
+def alle(ordner=ORDNER):
+    """Liest die Ergebnisse aus ordner und speichert die Abbildungen dort."""
+    ordner = Path(ordner)
+    daten = json.loads((ordner / "ergebnisse.json").read_text())
+    roh = np.load(ordner / "vorhersagen.npz")
     for name, fig in [("spektren", fig_spektren()), ("genauigkeit", fig_genauigkeit(daten)),
                       ("verwechslung", fig_verwechslung(daten, roh))]:
-        fig.savefig(ORDNER / f"{name}.png", dpi=200)
+        fig.savefig(ordner / f"{name}.png", dpi=200)
         plt.close(fig)
 
 
 if __name__ == "__main__":
-    alle()
+    p = argparse.ArgumentParser()
+    p.add_argument("--ausgabe", metavar="ORDNER", default=ORDNER, help="Ordner mit ergebnisse.json")
+    alle(p.parse_args().ausgabe)

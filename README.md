@@ -16,7 +16,8 @@ python main.py               # voller Lauf, ca. 15 min auf 2 CPU-Kernen
 ```
 
 Eine GPU wird genutzt, wenn PyTorch sie findet (auch AMD mit ROCm), ist aber nicht nötig.
-Achtung: Jeder Lauf überschreibt den Ordner `ergebnisse/`.
+Der volle Lauf schreibt nach `ergebnisse/`, der Probelauf nach `ergebnisse_schnell/`. Mit
+`--ausgabe ORDNER` lässt sich ein eigener Ordner wählen. Vorhandene Dateien darin werden überschrieben.
 
 ## Ergebnis
 
