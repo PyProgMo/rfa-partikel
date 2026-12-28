@@ -43,7 +43,10 @@ def zusammensetzung(klasse, rng):
 
 
 class Foerderband:
-    def __init__(self, band=FOLIE):
+    """Eine Spur Körner unter dem Strahl. band: Material aus physik, abstand: mittlerer freier Abstand (cm)."""
+
+    def __init__(self, band=FOLIE, abstand=ABSTAND):
+        self.abstand = abstand
         self.anlage = Roentgenanlage(band)
         kupfer = np.eye(len(ELEMENTE))[:1]
         referenz = self.anlage.korn(kupfer, np.array([0.1 * 2 / 3]), np.array([np.pi / 4 * 0.1**2]))
@@ -67,7 +70,7 @@ class Foerderband:
         form_f, form_d = rng.uniform(0.7, 1.3, n), rng.uniform(0.6, 1.4, n)   # unrunde Körner
         rate = self.anlage.korn(anteile, 2 / 3 * d * form_d, np.pi / 4 * d**2 * form_f) * self.skala
 
-        luecke = (d[1:] + d[:-1]) / 2 + rng.exponential(ABSTAND, n - 1)
+        luecke = (d[1:] + d[:-1]) / 2 + rng.exponential(self.abstand, n - 1)
         x = np.r_[0, np.cumsum(luecke)]
         y = rng.normal(0, QUERVERSATZ, n)
         erwartet = np.tile(self.untergrund, (n, 1))

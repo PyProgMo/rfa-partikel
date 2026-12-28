@@ -1,4 +1,4 @@
-"""Zeichnet die drei Abbildungen aus den gespeicherten Ergebnissen.
+"""Zeichnet die Abbildungen aus den gespeicherten Ergebnissen.
 
     python abbildungen.py                    aus ergebnisse/
     python abbildungen.py --ausgabe ORDNER   aus einem anderen Ergebnisordner
@@ -21,6 +21,7 @@ plt.rcParams.update({
 ORDNER = Path(__file__).parent / "ergebnisse"
 FARBE = {"cnn": "#0B5FA5", "rf": "#C4611A", "bayes": "#6B6B6B"}
 STIL = {"cnn": ("o", "-"), "rf": ("s", "--"), "bayes": ("^", ":")}
+FARBE_ZEIT = {"2 ms": "#84b9f3", "10 ms": "#2370cd", "50 ms": "#0f4a96"}     # hell -> dunkel: länger gemessen
 NAME = {"cnn": "1D-CNN", "rf": "Random Forest", "bayes": "theoretische Grenze (soweit berechenbar)"}
 
 
@@ -101,6 +102,48 @@ def verwechslung(ax, daten, roh, ms="10 ms", d_min=0.5):
     return bild
 
 
+def abstand_und_durchsatz(links, rechts, versuche):
+    """CNN-Genauigkeit gegen den mittleren Abstand und gegen den Durchsatz, je Messzeit eine Linie."""
+    cm = [v["abstand_cm"] for v in versuche]
+    for ms, farbe in FARBE_ZEIT.items():
+        p = 100 * np.array([v[ms]["genauigkeit"]["cnn"] for v in versuche])
+        fest = 100 * np.array([v[ms]["genauigkeit"]["cnn_fest"] for v in versuche])
+        ki = 100 * np.array([v[ms]["cnn_ki"] for v in versuche]).T
+        durchsatz = [v[ms]["koerner_pro_s_und_spur"] for v in versuche]
+        for ax, x in ((links, cm), (rechts, durchsatz)):
+            ax.errorbar(x, p, yerr=abs(ki - p), color=farbe, marker="o", ms=6, lw=2, elinewidth=1,
+                        label=f"Messzeit {ms}")
+        links.plot(cm, fest, color=farbe, marker="o", mfc="white", ms=5, lw=1.2, ls="--")
+        links.annotate(ms, (cm[-1], p[-1]), (9, 0), textcoords="offset points", va="center")
+        if ms == "10 ms":                               # Abstände nur an einer Linie anschreiben
+            for a, x, oben in zip(cm, durchsatz, ki[1]):
+                rechts.annotate(f"{zahl(a, 1 if a % 1 else 0)} cm", (x, oben), (0, 4), textcoords="offset points",
+                                ha="center", fontsize=9)
+    links.plot([], [], color="#6B6B6B", marker="o", mfc="white", ms=5, lw=1.2, ls="--",
+               label="bei 1,5 cm trainiert, nicht neu")
+    links.set_xlabel("mittlerer Abstand der Körner (cm)")
+    links.set_ylabel("richtig klassifiziert (%)")
+    links.set_xticks(cm, [zahl(a, 1 if a % 1 else 0) for a in cm])
+    links.set_xlim(right=max(cm) * 1.12)
+    rechts.set_xscale("log")
+    rechts.set_xticks([1, 3, 10, 30, 100], ["1", "3", "10", "30", "100"])
+    rechts.minorticks_off()
+    rechts.set_xlabel("Körner pro Sekunde und Spur")
+    for ax in (links, rechts):
+        ax.grid(axis="y", color="#E4E4E4", lw=0.6)
+        ax.set_axisbelow(True)
+
+
+def fig_abstand(versuche):
+    fig, achsen = plt.subplots(1, 2, figsize=(8, 4.4), layout="constrained", sharey=True)
+    abstand_und_durchsatz(*achsen, versuche)
+    achsen[0].set_title("Mehr Abstand: bessere Erkennung")
+    achsen[1].set_title("Der Preis: weniger Durchsatz")
+    marken, namen = achsen[0].get_legend_handles_labels()
+    fig.legend(marken[1:] + marken[:1], namen[1:] + namen[:1], loc="outside lower center", ncols=2)
+    return fig
+
+
 def fig_spektren():
     fig, achsen = plt.subplots(4, 2, figsize=(7, 7), layout="constrained", sharex=True)
     spektren(achsen)
@@ -134,6 +177,16 @@ def alle(ordner=ORDNER):
                       ("verwechslung", fig_verwechslung(daten, roh))]:
         fig.savefig(ordner / f"{name}.png", dpi=200)
         plt.close(fig)
+    if list(ordner.glob("abstand_*cm.json")):
+        abstand(ordner)
+
+
+def abstand(ordner=ORDNER):
+    """Zeichnet den Abstandsversuch aus allen abstand_*cm.json im Ordner."""
+    versuche = [json.loads(d.read_text()) for d in Path(ordner).glob("abstand_*cm.json")]
+    fig = fig_abstand(sorted(versuche, key=lambda v: v["abstand_cm"]))
+    fig.savefig(Path(ordner) / "abstand.png", dpi=200)
+    plt.close(fig)
 
 
 if __name__ == "__main__":

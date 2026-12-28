@@ -13,7 +13,10 @@ pip install -r requirements.txt
 python test_physik.py        # prüft die Physik, wenige Sekunden
 python main.py --schnell     # Probelauf, unter 1 min
 python main.py               # voller Lauf, ca. 15 min auf 2 CPU-Kernen
+python main.py --abstand 1.5 3 5 10   # Abstandsversuch: Erkennung gegen Durchsatz
 ```
+
+Formeln, Aufbau des Codes, Einstellungen und bekannte Fehler: [DOKUMENTATION.md](DOKUMENTATION.md)
 
 Eine GPU wird genutzt, wenn PyTorch sie findet (auch AMD mit ROCm), ist aber nicht nötig.
 Der volle Lauf schreibt nach `ergebnisse/`, der Probelauf nach `ergebnisse_schnell/`. Mit

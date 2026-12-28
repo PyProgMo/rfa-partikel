@@ -71,6 +71,13 @@ def test_klassen_und_anteile():
         assert abs(sum(fb.zusammensetzung(k, rng)) - 1) < 1e-9
 
 
+def test_abstand_aendert_nur_die_lage():
+    """Der Abstandsversuch vergleicht dieselben Körner, nur weiter auseinander."""
+    eng, weit = (fb.Foerderband(abstand=a).lauf(250, 0.01, np.random.default_rng(0)) for a in (1.5, 10.0))
+    assert (eng["klasse"] == weit["klasse"]).all() and (eng["durchmesser"] == weit["durchmesser"]).all()
+    assert weit["laenge"][0] > 5 * eng["laenge"][0]
+
+
 if __name__ == "__main__":
     for name, test in list(globals().items()):
         if name.startswith("test_"):
