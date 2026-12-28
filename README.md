@@ -1,0 +1,98 @@
+# RFA-Partikel: Metallkörner auf dem Förderband erkennen
+
+Simulation einer Röntgenfluoreszenz-Sortierung (RFA) für Körner von 0,1 bis 3 mm und Vergleich
+zweier Klassifikatoren: ein kleines 1D-CNN (PyTorch) und ein Random Forest.
+
+**Alle Daten sind simuliert.** Das Projekt zeigt, welche Größen die Erkennung begrenzen. Es sagt
+nicht voraus, wie gut eine echte Anlage arbeitet.
+
+## Starten
+
+```bash
+pip install -r requirements.txt
+python test_physik.py        # prüft die Physik, wenige Sekunden
+python main.py --schnell     # Probelauf, unter 1 min
+python main.py               # voller Lauf, ca. 15 min auf 2 CPU-Kernen
+```
+
+Eine GPU wird genutzt, wenn PyTorch sie findet (auch AMD mit ROCm), ist aber nicht nötig.
+Achtung: Jeder Lauf überschreibt den Ordner `ergebnisse/`.
+
+## Ergebnis
+
+![Genauigkeit nach Korngröße](ergebnisse/genauigkeit.png)
+
+Acht Klassen, Raten ergibt 12,5 %. Je Messzeit 10.000 Testkörner, dünne Folie als Band:
+
+| Messzeit | 1D-CNN | Random Forest | Differenz CNN − RF (95-%-Intervall) |
+|---|---|---|---|
+| 2 ms | 55,7 % | 55,7 % | 0,0 Punkte (−0,6 bis 0,6) |
+| 10 ms | 64,2 % | 63,8 % | 0,4 Punkte (−0,2 bis 0,9) |
+| 50 ms | 69,9 % | 70,5 % | −0,6 Punkte (−1,3 bis 0,1) |
+
+1. **Die Korngröße entscheidet, nicht das Modell.** Bei 10 ms erkennt das CNN 96 % der Körner
+   von 2 bis 3 mm, aber nur 23 % der Körner von 0,1 bis 0,2 mm.
+2. **CNN und Random Forest sind gleich gut.** Kein Unterschied ist über alle Größen gesichert.
+3. **Beide sind nahe an der theoretischen Grenze.** Bei Körnern unter 1 mm und 10 ms erreicht das
+   CNN 50,1 %, ein Bayes-Klassifikator, der die Simulation kennt, 52,6 %. Ein besseres Netz
+   brächte dort also höchstens wenige Punkte. Mehr bringen bessere Messbedingungen.
+4. **Nachbarkörner kosten viel.** 42 % der Körner haben einen Nachbarn im Abstand unter 5 mm. Bei
+   10 cm statt 1,5 cm mittlerem Abstand steigt dasselbe CNN bei 10 ms von 64,4 % auf 71,7 %
+   (ein Startwert, nicht neu trainiert). Fünfmal so lange messen bringt mit Nachbarn nur 69,5 %.
+5. **Das Band zählt mit.** Auf 3 mm Gummi statt 0,1 mm Folie fällt das CNN bei 10 ms von 64,2 % auf
+   50,9 %, weil das Gummi rund 28-mal so viel Untergrund liefert (ein Startwert).
+
+Verwechselt werden vor allem reine Metalle mit Mischungen, die dasselbe Metall enthalten:
+
+![Verwechslungsmatrix](ergebnisse/verwechslung.png)
+
+## Was simuliert wird
+
+![Beispielspektren](ergebnisse/spektren.png)
+
+| Schritt | Modell | Datei |
+|---|---|---|
+| Röntgenröhre | 40 kV, Bremsstrahlung nach Kramers plus Rh-Linien, Al-Filter | `physik.py` |
+| Absorption | elementspezifisch, mit K- und L-Kanten (Datenbank `xraydb`) | `physik.py` |
+| Emission | Fluoreszenzausbeute, Linienverhältnisse, Coster-Kronig-Übergänge | `physik.py` |
+| Selbstabsorption | Sherman-Gleichung für endliche Dicke | `physik.py` |
+| Detektor (SDD) | 132 eV Auflösung bei 5,9 keV, Escape-Peak, Eintrittsfenster | `physik.py` |
+| Förderband | zufällige Abstände, Nachbarkörner im Strahl, Streuung am Band | `foerderband.py` |
+| Rauschen, Fehlzählungen | Poisson, Dunkelzählungen, Pile-up, Totzeit, Ladungsverluste, Drift | beide |
+
+**Klassen:** Cu, Ta, Au, Nd (rein), Cu-Au, Cu-Ta, Ta-Au (je 10 bis 90 Gew.-%) und NdFeB (Magnet).
+Reines Nd ist ein Modellfall, in Geräten steckt es praktisch nur als NdFeB.
+
+**Schwierige Stellen im Spektrum:** Cu Kα (8,05 keV) und Ta Lα (8,15 keV) liegen näher beieinander,
+als der Detektor auflöst. Getrennt werden sie über die übrigen Linien, etwa Ta Lβ bei 9,34 keV.
+
+## Die Modelle
+
+- **1D-CNN** (`modelle.py`, 76.232 Parameter): drei Faltungsblöcke, dann `Flatten`. Global Pooling
+  wäre hier falsch, weil die Lage eines Peaks das Element verrät.
+- **Eingabe:** Wurzel der Zählungen. Das macht das Poisson-Rauschen in allen Kanälen ähnlich groß.
+- **Random Forest:** 80-eV-Bänder als Zählungen und als Anteile am Gesamtsignal. Diese Variante war auf
+  separaten Validierungsdaten die beste von 18.
+- **Trennung der Daten:** Training, Validierung und Test sind eigene Bandläufe. Nachbarkörner
+  beeinflussen sich, deshalb wäre eine zufällige Aufteilung einzelner Körner unsauber.
+- **Theoretische Grenze:** Bayes-Klassifikator mit 80.000 rauschfreien Vorlagen. Bei großen Körnern
+  reichen die Vorlagen nicht, dort wird sie nicht gezeigt.
+
+## Grenzen der Simulation
+
+- **Zählrate frei gewählt:** 50.000 Zählungen/s für ein 1-mm-Kupferkorn. Davon hängen alle
+  Prozentzahlen ab. Eine stärkere Röhre oder mehr Detektorfläche wirkt wie eine längere Messzeit.
+- **Körner sind homogene Platten.** Echte Körner sind geschichtet, beschichtet, oxidiert und rau.
+- **Nur Primäranregung.** Au-Linien regen in Cu-Au zusätzlich Cu an, das fehlt.
+- **Kein Schattenwurf** des Korns auf das Band, das überschätzt den Untergrund bei großen Körnern.
+- **Fester Strahlfleck** von 4 mm. Ein kleinerer Fleck würde kleinen Körnern vermutlich helfen.
+- **Weitere Annahmen:** Anteil der Rh-Linien, Zn- und Fe-Spuren im Band, Totzeit, Drift.
+- **Keine anderen Materialien:** Kunststoff, Glas, Lot, Stahl und Aluminium kommen nicht vor.
+- **Gleich häufige Klassen.** In echtem Handy-Granulat sind Au, Ta und Nd selten.
+
+## Nächste Schritte
+
+1. Klasse „Sonstiges“ und realistische Häufigkeiten ergänzen, dann Precision und Recall je Klasse.
+2. Massenanteile statt Klassen vorhersagen (Regression).
+3. Kamerabild (Größe, Farbe) als zweite Eingabe.
+4. Mit wenigen echten Spektren prüfen, wie weit die Simulation trägt.

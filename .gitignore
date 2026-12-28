@@ -1,0 +1,6 @@
+# Private Notizen, gehören nicht ins öffentliche Repo
+HANDOVER.md
+
+# Python
+.venv/
+__pycache__/

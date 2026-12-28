@@ -1,0 +1,6 @@
+numpy
+scipy
+matplotlib>=3.7
+scikit-learn
+torch
+xraydb
