@@ -116,9 +116,9 @@ def abstand_und_durchsatz(links, rechts, versuche):
         links.plot(cm, fest, color=farbe, marker="o", mfc="white", ms=5, lw=1.2, ls="--")
         links.annotate(ms, (cm[-1], p[-1]), (9, 0), textcoords="offset points", va="center")
         if ms == "10 ms":                               # Abstände nur an einer Linie anschreiben
-            for a, x, oben in zip(cm, durchsatz, ki[1]):
-                rechts.annotate(f"{zahl(a, 1 if a % 1 else 0)} cm", (x, oben), (0, 4), textcoords="offset points",
-                                ha="center", fontsize=9)
+            for a, x, y in zip(cm, durchsatz, p):
+                rechts.annotate(f"{zahl(a, 1 if a % 1 else 0)} cm", (x, y), (6, 4), textcoords="offset points",
+                                ha="left", va="bottom", fontsize=9)
     links.plot([], [], color="#6B6B6B", marker="o", mfc="white", ms=5, lw=1.2, ls="--",
                label="bei 1,5 cm trainiert, nicht neu")
     links.set_xlabel("mittlerer Abstand der Körner (cm)")

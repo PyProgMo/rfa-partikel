@@ -36,19 +36,49 @@ Acht Klassen, Raten ergibt 12,5 %. Je Messzeit 10.000 Testkörner, dünne Folie 
 
 1. **Die Korngröße entscheidet, nicht das Modell.** Bei 10 ms erkennt das CNN 96 % der Körner
    von 2 bis 3 mm, aber nur 23 % der Körner von 0,1 bis 0,2 mm.
-2. **CNN und Random Forest sind gleich gut.** Kein Unterschied ist über alle Größen gesichert.
+2. **CNN und Random Forest sind fast gleich gut.** In dieser Tabelle ist kein Unterschied gesichert. Nur bei
+   50 ms und mindestens 3 cm Abstand zwischen den Körnern liegt der Random Forest rund 1 Punkt vorn.
 3. **Beide sind nahe an der theoretischen Grenze.** Bei Körnern unter 1 mm und 10 ms erreicht das
    CNN 50,1 %, ein Bayes-Klassifikator, der die Simulation kennt, 52,6 %. Ein besseres Netz
    brächte dort also höchstens wenige Punkte. Mehr bringen bessere Messbedingungen.
 4. **Nachbarkörner kosten viel.** 42 % der Körner haben einen Nachbarn im Abstand unter 5 mm. Bei
-   10 cm statt 1,5 cm mittlerem Abstand steigt dasselbe CNN bei 10 ms von 64,4 % auf 71,7 %
-   (ein Startwert, nicht neu trainiert). Fünfmal so lange messen bringt mit Nachbarn nur 69,5 %.
+   10 cm statt 1,5 cm mittlerem Abstand steigt das CNN bei 10 ms von 64,1 % auf 72,0 %. Das kostet
+   Durchsatz, siehe [Abstand gegen Durchsatz](#abstand-gegen-durchsatz).
 5. **Das Band zählt mit.** Auf 3 mm Gummi statt 0,1 mm Folie fällt das CNN bei 10 ms von 64,2 % auf
    50,9 %, weil das Gummi rund 28-mal so viel Untergrund liefert (ein Startwert).
 
 Verwechselt werden vor allem reine Metalle mit Mischungen, die dasselbe Metall enthalten:
 
 ![Verwechslungsmatrix](ergebnisse/verwechslung.png)
+
+### Abstand gegen Durchsatz
+
+![Genauigkeit nach Abstand und Durchsatz](ergebnisse/abstand.png)
+
+Genauigkeit des CNN, für jeden Abstand neu trainiert, Mittel aus drei Startwerten:
+
+| Mittlerer Abstand | 2 ms | 10 ms | 50 ms | Körner/s und Spur bei 10 ms |
+|---|---|---|---|---|
+| 1,5 cm | 55,8 % | 64,1 % | 69,9 % | 31 |
+| 3 cm | 58,2 % | 68,5 % | 76,2 % | 16 |
+| 5 cm | 59,8 % | 70,7 % | 78,5 % | 10 |
+| 10 cm | 60,1 % | 72,0 % | 80,4 % | 5 |
+
+- **Der Schritt von 1,5 auf 3 cm lohnt am meisten.** Er bringt bei 10 ms 4,5 Punkte und halbiert den
+  Durchsatz. Von 5 auf 10 cm kostet noch einmal die Hälfte und bringt nur 1,2 Punkte.
+- **Was hilft, hängt von der Korngröße ab.** Ausgehend von 1,5 cm und 10 ms:
+
+  | Korndurchmesser | Ausgangslage | 10 cm Abstand | 50 ms Messzeit |
+  |---|---|---|---|
+  | unter 0,3 mm | 28,7 % | 35,7 % | 40,2 % |
+  | ab 0,3 mm | 80,5 % | 88,8 % | 83,8 % |
+
+  Die kleinsten Körner liefern zu wenige Photonen, ihnen hilft vor allem mehr Signal. Größere Körner werden
+  eher durch ihre Nachbarn gestört.
+- **Bei gleichem Durchsatz gibt es keinen festen Sieger.** Bei 25 bis 30 Körnern/s ist länger messen besser
+  (10 ms und 1,5 cm: 64,1 %, 2 ms und 10 cm: 60,1 %). Bei rund 5 Körnern/s sind 10 ms mit großem und
+  50 ms mit kleinem Abstand etwa gleich gut.
+- **Neu trainieren bringt wenig.** Das CNN, das nur 1,5 cm Abstand kennt, ist höchstens 1,4 Punkte schlechter.
 
 ## Was simuliert wird
 
