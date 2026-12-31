@@ -130,3 +130,7 @@ als der Detektor auflöst. Getrennt werden sie über die übrigen Linien, etwa T
 2. Massenanteile statt Klassen vorhersagen (Regression).
 3. Kamerabild (Größe, Farbe) als zweite Eingabe.
 4. Mit wenigen echten Spektren prüfen, wie weit die Simulation trägt.
+
+## Lizenz
+
+[MIT](LICENSE): Nutzung, Änderung und Weitergabe sind frei, ohne Gewähr.
