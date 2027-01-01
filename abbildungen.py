@@ -11,7 +11,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 import foerderband as fb
-from physik import KANAL_E
+from physik import ELEMENTE, KANAL_E
 
 plt.rcParams.update({
     "font.size": 11, "axes.titlesize": 11, "axes.labelsize": 11, "legend.fontsize": 10,
@@ -32,12 +32,11 @@ def zahl(v, stellen=0):
 def spektren(ax_paare):
     """Erwartetes Spektrum (Linie) und eine einzelne 10-ms-Messung (Balken) je Kombination."""
     band, rng = fb.Foerderband(), np.random.default_rng(5)
-    faelle = [("Cu", [1, 0, 0, 0, 0, 0]), ("Ta", [0, 1, 0, 0, 0, 0]),
-              ("Au", [0, 0, 1, 0, 0, 0]), ("NdFeB", [0, 0, 0, .3, .69, .01])]
+    faelle = [("Cu", {"Cu": 1}), ("Ta", {"Ta": 1}), ("Au", {"Au": 1}), ("NdFeB", {"Nd": .3, "Fe": .69, "B": .01})]
     for spalte, d_mm in enumerate((2.0, 0.3)):
         for zeile, (name, w) in enumerate(faelle):
             ax, d = ax_paare[zeile][spalte], d_mm / 10
-            korn = band.anlage.korn(np.array([w]), np.array([2 / 3 * d]), np.array([np.pi / 4 * d**2]))
+            korn = band.anlage.korn(np.array([[w.get(e, 0.0) for e in ELEMENTE]]), np.array([2 / 3 * d]), np.array([np.pi / 4 * d**2]))
             rate = korn * band.skala * band._strahlgewicht(0.0, 0.0) + band.untergrund
             erwartet = band._detektor(rate, 0.010, rng)[0]
             e = KANAL_E / 1000
@@ -168,6 +167,60 @@ def fig_verwechslung(daten, roh):
     return fig
 
 
+def fig_schrott(daten):
+    """Links: Wofür hält das alte CNN vergoldete Körner? Rechts: Precision und Recall für reines Gold."""
+    fig, (links, rechts) = plt.subplots(1, 2, figsize=(9, 4.2), layout="constrained", width_ratios=[1.15, 1])
+    gruppen = [("Cu", ["Cu"], "#C4611A"), ("Cu-Au", ["Cu-Au"], "#E3B04B"), ("Au", ["Au"], "#8A6A00"),
+               ("andere", None, "#C9C9C9")]
+    schichten = daten["nach_goldschicht_ab_1mm"]
+    unten = np.zeros(len(schichten))
+    for name, klassen, farbe in gruppen:
+        klassen = klassen or [k for k in daten["klassen"] if k not in ("Cu", "Cu-Au", "Au")]
+        p = np.array([100 * sum(b["altes_netz"][k] for k in klassen) for b in schichten])
+        links.bar(range(len(p)), p, 0.6, unten, color=farbe, edgecolor="white", lw=1.5, label=name)
+        for i, (v, u) in enumerate(zip(p, unten)):
+            if v >= 8:
+                links.text(i, u + v / 2, zahl(v), ha="center", va="center", fontsize=9,
+                           color="white" if name in ("Cu", "Au") else "black")
+        unten += p
+    links.set_xticks(range(len(schichten)), [f"{zahl(b['von_um'], 1)}–{zahl(b['bis_um'], 1)}" for b in schichten])
+    links.set_xlabel("Dicke der Goldschicht auf Kupfer (µm)")
+    links.set_ylabel("erkannt als (%)")
+    links.set_ylim(0, 100)
+    links.set_title("Altes CNN: Vergoldetes Kupfer\ngeht als Goldlegierung oder Gold durch")
+    fig.legend(*links.get_legend_handles_labels(), loc="outside lower left", ncols=4)
+
+    zeilen = [("alt", "altes CNN"), ("neu", "neu trainiert"), ("neu_prior", "neu + Häufigkeiten"),
+              ("neu_gold", "neu + Goldschwelle")]
+    for i, (v, _) in enumerate(zeilen):
+        for groesse, dy, farbe, name in (("alle", -0.13, "#84b9f3", "alle Körner"), ("ab_1mm", 0.13, "#0f4a96", "ab 1 mm")):
+            au = daten["schrott"][groesse][v]["klassen"]["Au"]
+            m, u, o = au["precision"]
+            rechts.text(1.17, i + dy, f"{zahl(100 * au['recall'][0])} %", transform=rechts.get_yaxis_transform(),
+                        ha="right", va="center", fontsize=9)
+            if m is None:
+                continue
+            rechts.errorbar(100 * m, i + dy, xerr=[[100 * max(m - u, 0)], [100 * max(o - m, 0)]], color=farbe, marker="o", ms=7, ls="none",
+                            elinewidth=1.5, clip_on=False, label=name if i == 0 else None)
+    rechts.set_yticks(range(len(zeilen)), [z[1] for z in zeilen])
+    rechts.set_ylim(len(zeilen) - 0.5, -0.5)
+    rechts.text(1.17, 1.0, "gefunden", transform=rechts.transAxes, ha="right", va="bottom", fontsize=9)
+    rechts.set_xlim(0, 100)
+    rechts.grid(axis="x", color="#E4E4E4", lw=0.6)
+    rechts.set_axisbelow(True)
+    rechts.set_xlabel("davon wirklich reines Gold (%)")
+    rechts.set_title("Als „Au“ sortierte Körner im\nangenommenen Schrottgemisch")
+    fig.legend(*rechts.get_legend_handles_labels(), loc="outside lower right", ncols=2)
+    return fig
+
+
+def schrott(ordner=ORDNER):
+    """Zeichnet den Schrottversuch aus schrott.json."""
+    fig = fig_schrott(json.loads((Path(ordner) / "schrott.json").read_text()))
+    fig.savefig(Path(ordner) / "schrott.png", dpi=200)
+    plt.close(fig)
+
+
 def alle(ordner=ORDNER):
     """Liest die Ergebnisse aus ordner und speichert die Abbildungen dort."""
     ordner = Path(ordner)
@@ -179,6 +232,8 @@ def alle(ordner=ORDNER):
         plt.close(fig)
     if list(ordner.glob("abstand_*cm.json")):
         abstand(ordner)
+    if (ordner / "schrott.json").exists():
+        schrott(ordner)
 
 
 def abstand(ordner=ORDNER):

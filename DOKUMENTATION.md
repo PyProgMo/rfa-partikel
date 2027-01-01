@@ -23,7 +23,7 @@ Getestet mit Python 3.13 unter Linux.
 python3 -m venv .venv
 source .venv/bin/activate            # Windows PowerShell: .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-python test_physik.py                # 10 Tests, wenige Sekunden
+python test_physik.py                # 14 Tests, wenige Sekunden
 ```
 
 Eine GPU ist nicht nötig. Ist die Grafikkarte zu alt für das aktuelle PyTorch, installiert man vorher die
@@ -34,10 +34,11 @@ CPU-Version: `pip install torch --index-url https://download.pytorch.org/whl/cpu
 | `python main.py` | voller Lauf: Folie (3 Startwerte) und Gummiband (1 Startwert) | `ergebnisse/` |
 | `python main.py --schnell` | dasselbe mit wenig Daten, nur zum Testen des Codes | `ergebnisse_schnell/` |
 | `python main.py --abstand 1.5 3 5 10` | Abstandsversuch für diese mittleren Abstände in cm | `ergebnisse/` |
+| `python main.py --schrott` | Schrottversuch: vergoldete Körner, Fremdmaterial, seltenes Gold | `ergebnisse/` |
 | `python abbildungen.py` | zeichnet die Abbildungen neu, ohne zu rechnen | `ergebnisse/` |
 
 `--ausgabe ORDNER` wählt bei allen Befehlen einen anderen Ordner. Vorhandene Dateien werden überschrieben.
-`--schnell` lässt sich mit `--abstand` kombinieren. Zahlen aus `--schnell` sind nicht aussagekräftig.
+`--schnell` lässt sich mit `--abstand` oder `--schrott` kombinieren. Zahlen aus `--schnell` sind nicht aussagekräftig.
 
 Der volle Lauf dauert auf 2 CPU-Kernen etwa 15 min, auf älteren Prozessoren deutlich länger. Die Abstände
 sind unabhängig voneinander und lassen sich parallel rechnen, je Kern einer:
@@ -60,8 +61,8 @@ Detektor             Rauschen, Datensatz       Forest, Bayes         Kennzahlen 
 | `physik.py` | `roehrenspektrum()`, `linien_und_anregung()`, `detektorantwort()`, Klasse `Roentgenanlage` |
 | `foerderband.py` | `zusammensetzung()`, Klasse `Foerderband` mit `lauf()`, `datensatz()` |
 | `modelle.py` | `SpektrenCNN`, `trainiere_cnn()`, `trainiere_rf()`, `bayes_wahrscheinlichkeit()` |
-| `main.py` | `trainiere_modelle()`, `experiment()`, `abstandsversuch()`, `differenz_ki()` |
-| `abbildungen.py` | je Abbildung eine Funktion `fig_...`, dazu `alle()` und `abstand()` |
+| `main.py` | `trainiere_modelle()`, `experiment()`, `abstandsversuch()`, `schrottversuch()`, `goldschwelle()`, `differenz_ki()` |
+| `abbildungen.py` | je Abbildung eine Funktion `fig_...`, dazu `alle()`, `abstand()` und `schrott()` |
 | `test_physik.py` | Vergleich mit bekannter Physik |
 
 `foerderband.datensatz()` liefert ein Dictionary. Jeder Eintrag hat eine Zeile je Korn:
@@ -69,7 +70,9 @@ Detektor             Rauschen, Datensatz       Forest, Bayes         Kennzahlen 
 | Schlüssel | Inhalt |
 |---|---|
 | `spektrum` | Zählungen in 1024 Kanälen |
-| `klasse` | Index in `foerderband.KLASSEN` |
+| `klasse` | Index in der Klassenliste des Bands, sonst `foerderband.KLASSEN` |
+| `material` | Name des Materials, bei „Sonstiges“ zum Beispiel `Stahl` |
+| `goldschicht` | Dicke der Goldschicht in µm, 0 ohne Schicht |
 | `durchmesser` | in mm |
 | `anteile` | Massenanteile in der Reihenfolge von `physik.ELEMENTE` |
 | `messzeit` | in s |
@@ -123,6 +126,13 @@ $$I_l=A\sum_E N(E)\,w_i\,y_l(E)\,\frac{1-e^{-\chi m}}{\chi},\qquad \chi=\frac{\m
 $w_i$ ist der Massenanteil, $m$ die Masse pro Fläche, $A$ die Kornfläche. Kohärente und inkohärente
 Streuung nutzen dasselbe Tiefenintegral, die Compton-Energie gilt für 90°. Das Band wird genauso gerechnet
 (`_band`), mit Zn- und Fe-Spuren.
+
+**Deckschicht** (`korn(..., schicht=...)`, `_lage`). Liegt über dem Korn eine Schicht mit Massenbelegung $m_s$, liefert sie
+ihr eigenes Spektrum nach derselben Gleichung. Das Signal des Kerns wird auf dem Weg hinein und hinaus geschwächt:
+
+$$I_l^{\,Kern}\;\to\;\text{Summand}\cdot e^{-\chi_s m_s},\qquad \chi_s=\frac{\mu_s(E)+\mu_s(E_l)}{\sin 45^\circ}$$
+
+Die Schicht liegt nur oben, nicht auf der Rückseite oder am Rand.
 
 **Detektor** (`detektorantwort`, `fwhm`). Silizium-Driftdetektor, 0,5 mm Si hinter 12,5 µm Be und 2 cm Luft:
 
@@ -204,7 +214,20 @@ Durchsatz? Für jeden Abstand werden drei CNNs und ein Random Forest neu trainie
 gespeicherte CNN des Hauptlaufs mit, das nur 1,5 cm Abstand kennt (`cnn_fest`). Die Testkörner sind bei jedem
 Abstand dieselben, nur ihre Lage ändert sich.
 
-**Konfidenzintervalle** (`differenz_ki`). 95 %, durch Ziehen ganzer Bandläufe, weil Nachbarn im selben Lauf
+**Schrottversuch** (`schrottversuch`). Frage: Was bleibt von der Erkennung, wenn Körner vergoldet sind, Fremdmaterial
+mitfährt und Gold selten ist? Drei CNNs und ein Random Forest lernen zehn Klassen aus 37.500 gleich häufigen Körnern.
+Getestet wird bei 10 ms mit 10.000 gleich verteilten Körnern (Seed 3) und mit 40.000 Körnern im Gemisch
+`foerderband.SCHROTT` (Seed 5), auch die Nachbarkörner stammen dann aus dem Gemisch.
+
+- *Umrechnen auf Häufigkeiten:* Das Training war gleich verteilt, also ist $p(c\mid n)\propto p_{CNN}(c\mid n)\cdot h_c$ mit
+  der Häufigkeit $h_c$.
+- *Goldschwelle:* Kleinste Schwelle für $p(\mathrm{Au})$, bei der auf 40.000 weiteren Körnern (Seed 6) mindestens 80 % der
+  als Au sortierten Körner Gold sind. Es gibt je eine Schwelle für alle Körner und für Körner ab 1 mm. Die Größe müsste in
+  einer Anlage die Kamera liefern.
+- *Warum die Schwelle nötig ist:* „Sonstiges“ ist im Gemisch 130-mal so häufig wie Gold. Schon 1 % Restzweifel des
+  Netzes reicht, damit ein Goldkorn dort landet.
+
+**Konfidenzintervalle** (`differenz_ki`, `quote_ki`). 95 %, durch Ziehen ganzer Bandläufe, weil Nachbarn im selben Lauf
 nicht unabhängig sind. Sie enthalten nicht die Streuung zwischen den Startwerten des Trainings.
 
 **Regeln für neue Versuche**
@@ -220,6 +243,8 @@ nicht unabhängig sind. Sie enthalten nicht die Streuung zwischen den Startwerte
 | `vorhersagen.npz` | Vorhersage je Testkorn auf Folie, Schlüssel wie `"10 ms/cnn0"`, `"10 ms/klasse"` |
 | `cnn.pt` | Gewichte des CNN, Folie, Startwert 0 |
 | `abstand_1.5cm.json` usw. | Kennzahlen des Abstandsversuchs, eine Datei je Abstand |
+| `schrott.json` | Kennzahlen des Schrottversuchs, darin Precision und Recall je Klasse mit Intervall |
+| `cnn_schrott.pt` | Gewichte des CNN mit zehn Klassen, Startwert 0 |
 | `*.png` | Abbildungen |
 
 | Feld je Messzeit | Bedeutung |
@@ -244,6 +269,8 @@ Alle Annahmen stehen als Konstanten am Anfang der Dateien.
 | Mittlerer Abstand | `ABSTAND` oder `Foerderband(abstand=...)` | 1,5 cm | `foerderband.py` |
 | Korngröße | `KORN_MIN`, `KORN_MAX` | 0,1 bis 3 mm | `foerderband.py` |
 | Zählrate | `REFERENZRATE` | 50.000/s | `foerderband.py` |
+| Goldschicht | `GOLDSCHICHT` | 0,1 bis 5 µm | `foerderband.py` |
+| Fremdmaterial, Gemisch | `SONSTIGES`, `SCHROTT` | frei angenommen | `foerderband.py` |
 | Messzeiten | `MESSZEIT_TRAINING`, `MESSZEITEN_TEST` | 2 bis 50 ms | `main.py` |
 
 **Fallen**
@@ -288,10 +315,14 @@ Alle Annahmen stehen als Konstanten am Anfang der Dateien.
 
 **In der Aussage**
 
-- Die Körner sind homogene Platten, ohne Schichten, Oxid, Rauheit oder Schatten auf dem Band.
+- Die Körner sind Platten ohne Oxid, Rauheit oder Schatten auf dem Band. Schichten gibt es nur im Schrottversuch und nur
+  als Gold direkt auf Kupfer, ohne die übliche Nickelschicht dazwischen.
+- Kunststoff ist ohne Wasserstoff gerechnet und streut dadurch etwas zu schwach. Lot ist ohne Silber gerechnet.
+- Intervalle von genau 100 % bis 100 % im Schrottversuch heißen nur, dass unter den wenigen als Au sortierten Körnern (rund
+  15 je Startwert) kein falsches war.
 - Sekundäranregung fehlt, zum Beispiel Cu-Fluoreszenz durch Au-Linien.
 - C, O, Al und Si haben keine Linien über 3 keV. Kunststoff, Glas und Aluminium wären nur über Streuung sichtbar.
-- Alle Klassen sind gleich häufig, in echtem Material sind Au, Ta und Nd selten.
+- Im Hauptversuch sind alle Klassen gleich häufig, im Schrottversuch sind die Häufigkeiten angenommen, nicht gemessen.
 - Die Testkörner sind bei allen Messzeiten und Abständen dieselben. Das ist gut für Vergleiche, ersetzt aber
   keine unabhängige Wiederholung.
 - Die Hyperparameter des CNN wurden nicht optimiert.
@@ -305,8 +336,10 @@ Alle Annahmen stehen als Konstanten am Anfang der Dateien.
 
 1. In `physik.ELEMENTE` **hinten** anfügen. Kupfer muss an Position 0 bleiben, weil die Referenzrate und zwei Tests
    darauf bauen.
-2. Die festen Anteilslisten in `abbildungen.spektren()` um eine Null verlängern.
+2. Leichte Elemente ohne feste Reindichte (wie O) brauchen einen Eintrag in `physik.DICHTE_GEBUNDEN`.
 3. In `test_physik.py` die stärkste Linie des Elements ergänzen und die Tests laufen lassen.
+
+**Neues Fremdmaterial:** Massenanteile in `foerderband.SONSTIGES` eintragen, danach `--schrott` neu rechnen.
 
 **Neues Band:** Dictionary wie `physik.FOLIE` anlegen. Die Mischung muss Zn und Fe enthalten, notfalls mit Anteil 0.
 

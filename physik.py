@@ -23,8 +23,10 @@ ANTEIL_SOCKEL = 0.015        # Anteil unvollständig gesammelter Ladung -> flach
 E0, DE, N_KANAL = 3000.0, 20.0, 1024          # Spektrum: 3 bis 23,5 keV in 20-eV-Kanälen
 KANAL_E = E0 + DE * (np.arange(N_KANAL) + 0.5)
 
-ELEMENTE = ["Cu", "Ta", "Au", "Nd", "Fe", "B"]
-DICHTE = np.array([xraydb.atomic_density(e) for e in ELEMENTE])
+# Neue Elemente immer hinten anfügen. Ab Ni: nur für den Schrottversuch (Stahl, Messing, Lot, Glas, Kunststoff)
+ELEMENTE = ["Cu", "Ta", "Au", "Nd", "Fe", "B", "Ni", "Zn", "Sn", "Pb", "Cr", "Ca", "Al", "Si", "O", "C"]
+DICHTE_GEBUNDEN = {"O": 3.5, "C": 1.1}       # wirksame Dichte in Glas und Kunststoff, nicht die von Gas oder Graphit
+DICHTE = np.array([DICHTE_GEBUNDEN.get(e, xraydb.atomic_density(e)) for e in ELEMENTE])
 LUFT = {"N": 0.755, "O": 0.232, "Ar": 0.013}
 
 # Förderbänder: Massenanteile, Dichte (g/cm³), Dicke (cm). Zn und Fe sind Spuren im Kunststoff.
@@ -138,29 +140,52 @@ class Roentgenanlage:
         """Integral von exp(-chi·m) über die Dicke: Selbstabsorption hinein und hinaus."""
         return -np.expm1(-chi * massenbelegung) / chi
 
-    def korn(self, anteile, dicke, flaeche):
+    @staticmethod
+    def _belegung(anteile, dicke):
+        """Masse pro Fläche in g/cm² als Spalte [n, 1]."""
+        return ((1 / (anteile / DICHTE).sum(1)) * dicke)[:, None]
+
+    def korn(self, anteile, dicke, flaeche, schicht=None):
         """Erwartetes Spektrum je Korn [n, Kanal].
 
         anteile: Massenanteile [n, Element]; dicke: mittlere Dicke in cm; flaeche: in cm².
-        Näherung: Jedes Korn ist eine homogene Platte (Sherman-Gleichung, nur Primäranregung).
+        schicht: (anteile, dicke) einer Deckschicht je Korn, zum Beispiel Gold auf Kupfer.
+        Näherung: Jedes Korn ist eine Platte (Sherman-Gleichung, nur Primäranregung). Die Schicht
+        liegt nur auf der Seite von Röhre und Detektor.
         """
-        dichte = 1 / (anteile / DICHTE).sum(1)
-        belegung = (dichte * dicke)[:, None]
+        belegung = self._belegung(anteile, dicke)
+        if schicht is None:
+            return self._lage(anteile, belegung) * flaeche[:, None]
+        deckel = (schicht[0], self._belegung(*schicht))
+        return (self._lage(*deckel) + self._lage(anteile, belegung, deckel)) * flaeche[:, None]
+
+    def _lage(self, anteile, belegung, deckel=None):
+        """Spektrum einer Lage pro cm². deckel: (anteile, belegung) einer Schicht, die darüber liegt."""
         mu_rein = anteile @ self.mu_ein
+
+        def durch_deckel(mu_raus, j=slice(None)):
+            """Schwächung in der Deckschicht auf dem Weg hinein und hinaus."""
+            if deckel is None:
+                return 1.0
+            a, m = deckel[0][j], deckel[1][j]
+            return np.exp(-(a @ self.mu_ein + a @ mu_raus) * m / SIN_WINKEL)
+
         spektrum = np.zeros((len(anteile), N_KANAL))
         for i, e_l, ausbeute, mu_l, antwort in self.linien:
-            if not anteile[:, i].any():
+            j = np.flatnonzero(anteile[:, i])               # nur Körner, die das Element enthalten
+            if not len(j):
                 continue
-            mu_raus = anteile @ mu_l
+            mu_raus = anteile[j] @ mu_l
             intensitaet = np.stack([
-                (self._tiefe((mu_rein + mu_raus[:, [k]]) / SIN_WINKEL, belegung)
-                 * self.n_ein * ausbeute[k]).sum(1) for k in range(len(e_l))], axis=1)
-            spektrum += (anteile[:, [i]] * intensitaet) @ antwort
-        t_coh = self._tiefe(2 * mu_rein / SIN_WINKEL, belegung)
-        t_inc = self._tiefe((mu_rein + anteile @ self.mu_inc) / SIN_WINKEL, belegung)
+                (self._tiefe((mu_rein[j] + mu_raus[:, [k]]) / SIN_WINKEL, belegung[j])
+                 * durch_deckel(mu_l[:, [k]], j) * self.n_ein * ausbeute[k]).sum(1)
+                for k in range(len(e_l))], axis=1)
+            spektrum[j] += (anteile[j][:, [i]] * intensitaet) @ antwort
+        t_coh = self._tiefe(2 * mu_rein / SIN_WINKEL, belegung) * durch_deckel(self.mu_ein)
+        t_inc = self._tiefe((mu_rein + anteile @ self.mu_inc) / SIN_WINKEL, belegung) * durch_deckel(self.mu_inc)
         spektrum += (t_coh * (anteile @ self.s_coh) * self.n_ein) @ self.r_coh
         spektrum += (t_inc * (anteile @ self.s_inc) * self.n_ein) @ self.r_inc
-        return spektrum * flaeche[:, None]
+        return spektrum
 
     def _band(self, mischung, dichte, dicke):
         """Untergrund des Förderbands pro cm²: Streuung plus Zn- und Fe-Spuren."""

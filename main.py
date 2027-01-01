@@ -4,6 +4,7 @@
     python main.py --schnell          kleiner Probelauf (ca. 1 min) -> ergebnisse_schnell/
     python main.py --ausgabe ORDNER   Ergebnisse und Abbildungen in einen eigenen Ordner
     python main.py --abstand 1.5 3    statt des Hauptlaufs: Abstandsversuch für diese mittleren Abstände (cm)
+    python main.py --schrott          statt des Hauptlaufs: vergoldete Körner, Fremdmaterial, seltene Wertstoffe
 """
 import argparse
 import json
@@ -39,7 +40,7 @@ def trainiere_modelle(band, groesse, epochen, seeds):
     netze, verlaeufe = [], []
     for s in range(seeds):
         netz, verlauf = mo.trainiere_cnn(train["spektrum"], train["klasse"], val["spektrum"],
-                                         val["klasse"], len(fb.KLASSEN), epochen=epochen, seed=s)
+                                         val["klasse"], len(band.klassen), epochen=epochen, seed=s)
         netze.append(netz)
         verlaeufe.append(verlauf)
         print(f"CNN Seed {s}: beste Validierung {max(v['val_genauigkeit'] for v in verlauf):.3f}", flush=True)
@@ -128,7 +129,115 @@ def abstandsversuch(abstand, groesse, epochen, seeds):
     return bericht
 
 
-def main(schnell=False, ausgabe=None, abstaende=None):
+def quote_ki(zaehler, nenner, lauf, n=2000, seed=0):
+    """Anteil zaehler/nenner mit 95-%-Intervall, gezogen werden wie in differenz_ki ganze Bandläufe."""
+    z, m = (np.bincount(lauf, weights=np.asarray(a, float)) for a in (zaehler, nenner))
+    zug = np.random.default_rng(seed).integers(len(z), size=(n, len(z)))
+    oben, unten = z[zug].sum(1), m[zug].sum(1)
+    if not m.sum():
+        return [None, None, None]                       # nie vorhergesagt: Precision nicht definiert
+    return [float(z.sum() / m.sum()), *map(float, np.percentile((oben / np.maximum(unten, 1e-9))[unten > 0], [2.5, 97.5]))]
+
+
+def precision_recall(vorhersagen, y, lauf, klassen):
+    """Precision und Recall je Klasse, zusammengefasst über die Startwerte."""
+    p, yy, ll = np.concatenate(vorhersagen), np.tile(y, len(vorhersagen)), np.tile(lauf, len(vorhersagen))
+    return {k: {"precision": quote_ki((p == i) & (yy == i), p == i, ll),
+                "recall": quote_ki((p == i) & (yy == i), yy == i, ll)} for i, k in enumerate(klassen)}
+
+
+def goldschwelle(q_gold, ist_gold, precision):
+    """Kleinste Schwelle für die Gold-Wahrscheinlichkeit, bei der die geforderte Precision noch erreicht wird."""
+    reihe = np.argsort(-q_gold)
+    treffer = np.cumsum(ist_gold[reihe])
+    gut = np.flatnonzero(treffer / np.arange(1, len(reihe) + 1) >= precision)
+    return float(q_gold[reihe][gut[-1]]) if len(gut) else np.inf
+
+
+def schrottversuch(groesse, epochen, seeds, messzeit=0.010, precision_gold=0.8):
+    """Wie gut ist die Sortierung, wenn Körner vergoldet sind, Fremdmaterial mitfährt und Wertstoffe selten sind?
+
+    Trainiert wird mit gleich häufigen Klassen, getestet zusätzlich im Mengenverhältnis fb.SCHROTT. Verfahren:
+    alt         gespeichertes CNN des vollen Laufs, kennt nur die acht alten Klassen
+    neu         neu trainiertes CNN mit den Klassen "Cu vergoldet" und "Sonstiges"
+    neu_prior   dasselbe Netz, Wahrscheinlichkeiten auf die Häufigkeiten in fb.SCHROTT umgerechnet
+    neu_gold    wie neu_prior, aber "Au" gilt schon ab einer Schwelle, die auf eigenen Bandläufen (seed=6) so
+                gewählt wird, dass dort der Anteil `precision_gold` der als Au sortierten Körner Gold ist
+    rf_prior    Random Forest, ebenfalls umgerechnet
+    Die Schwelle hängt von der Korngröße ab (alle oder ab 1 mm), das setzt eine Kamera voraus.
+    """
+    klassen, n_alt = fb.KLASSEN_SCHROTT, len(fb.KLASSEN)
+    alt = mo.SpektrenCNN(n_alt).to(mo.GERAET)
+    alt.load_state_dict(torch.load(AUSGABE / "cnn.pt", map_location=mo.GERAET))
+    netze, rf, bericht = trainiere_modelle(fb.Foerderband(klassen=klassen), groesse, epochen, seeds)
+    bericht.update(klassen=klassen, haeufigkeit=fb.SCHROTT, messzeit_ms=messzeit * 1e3, precision_gold=precision_gold)
+    prior = np.array([fb.SCHROTT[k] for k in klassen])
+
+    def umgerechnet(p):                                 # Bayes: Training war gleich verteilt
+        q = p * prior
+        return q / q.sum(1, keepdims=True)
+
+    # 1. Gleich häufige Klassen: Was hält das alte Netz von Körnern, die es nicht kennt? Was kann das neue?
+    test = fb.datensatz(fb.Foerderband(klassen=klassen), groesse["test"], messzeit, seed=3)
+    y, gross = test["klasse"], test["durchmesser"] >= 1
+    p_alt = mo.cnn_wahrscheinlichkeit(alt, test["spektrum"]).argmax(1)
+    p_neu = [mo.cnn_wahrscheinlichkeit(m, test["spektrum"]).argmax(1) for m in netze]
+    p_rf = mo.rf_wahrscheinlichkeit(rf, test["spektrum"]).argmax(1)
+
+    def verteilung(p, auswahl):
+        return dict(zip(klassen, (np.bincount(p[auswahl], minlength=len(klassen)) / auswahl.sum()).tolist()))
+
+    bericht["gleich_haeufig"] = {
+        "n_test": len(y),
+        "cnn": float(np.mean([(p == y).mean() for p in p_neu])), "rf": float((p_rf == y).mean()),
+        "cnn_ab_1mm": float(np.mean([(p == y)[gross].mean() for p in p_neu])),
+        "verwechslung_ab_1mm": [np.mean([list(verteilung(p, gross & (y == i)).values()) for p in p_neu], 0).tolist()
+                                for i in range(len(klassen))]}
+    bericht["altes_netz_ab_1mm"] = {m: verteilung(p_alt, gross & (test["material"] == m))
+                                    for m in ["Cu vergoldet", *fb.SONSTIGES]}
+    schicht = test["goldschicht"]
+    grenzen = np.geomspace(*np.array(fb.GOLDSCHICHT) * 1e4, 5)
+    bericht["nach_goldschicht_ab_1mm"] = [
+        {"von_um": float(a), "bis_um": float(b), "n": int(m.sum()), "altes_netz": verteilung(p_alt, m),
+         "neues_netz": {k: float(np.mean([verteilung(p, m)[k] for p in p_neu])) for k in klassen}}
+        for a, b in zip(grenzen, grenzen[1:]) for m in [gross & (schicht > a) & (schicht <= b)]]
+
+    # 2. Mengenverhältnis wie in fb.SCHROTT, auch bei den Nachbarkörnern
+    band = fb.Foerderband(klassen=klassen, haeufigkeit=fb.SCHROTT)
+    eich = fb.datensatz(band, groesse["schrott"], messzeit, seed=6)      # nur um die Goldschwelle zu wählen
+    q_eich = [umgerechnet(mo.cnn_wahrscheinlichkeit(m, eich["spektrum"])) for m in netze]
+    au, eich_au = klassen.index("Au"), eich["klasse"] == klassen.index("Au")
+    test = fb.datensatz(band, groesse["schrott"], messzeit, seed=5)
+    y, lauf = test["klasse"], test["lauf"]
+    p_cnn = [mo.cnn_wahrscheinlichkeit(m, test["spektrum"]) for m in netze]
+    q_cnn = [umgerechnet(p) for p in p_cnn]
+    verfahren = {
+        "alt": [mo.cnn_wahrscheinlichkeit(alt, test["spektrum"]).argmax(1)],
+        "neu": [p.argmax(1) for p in p_cnn],
+        "neu_prior": [q.argmax(1) for q in q_cnn],
+        "rf_prior": [umgerechnet(mo.rf_wahrscheinlichkeit(rf, test["spektrum"])).argmax(1)]}
+    bericht["schrott"] = {"n_test": len(y), "n_je_klasse": np.bincount(y, minlength=len(klassen)).tolist()}
+    for name, d_min in (("alle", 0), ("ab_1mm", 1)):
+        auswahl, ea = test["durchmesser"] >= d_min, eich["durchmesser"] >= d_min
+        schwellen = [goldschwelle(q[ea][:, au], eich_au[ea], precision_gold) for q in q_eich]
+        verfahren["neu_gold"] = []
+        for q, s in zip(q_cnn, schwellen):
+            ohne_gold = np.where(np.arange(len(klassen)) == au, -1, q).argmax(1)
+            verfahren["neu_gold"].append(np.where(q[:, au] >= s, au, ohne_gold))
+        bericht["schrott"][name] = {
+            v: {"genauigkeit": float(np.mean([(p == y)[auswahl].mean() for p in ps])),
+                "als_gold_sortiert": [int((p[auswahl] == au).sum()) for p in ps],
+                "klassen": precision_recall([p[auswahl] for p in ps], y[auswahl], lauf[auswahl], klassen)}
+            for v, ps in verfahren.items()}
+        bericht["schrott"][name]["neu_gold"]["schwelle"] = [None if np.isinf(s) else s for s in schwellen]
+        for v, b in bericht["schrott"][name].items():
+            g = b["klassen"]["Au"]
+            print(f"{name:>7} {v:>10}: Genauigkeit {b['genauigkeit']:.3f}  Au Precision {g['precision'][0]}  "
+                  f"Recall {g['recall'][0]}  sortiert {b['als_gold_sortiert']}", flush=True)
+    return bericht, netze[0]
+
+
+def main(schnell=False, ausgabe=None, abstaende=None, schrott=False):
     """Rechnet alles und gibt den Ordner zurück, in dem die Ergebnisse liegen."""
     ausgabe = Path(ausgabe or (AUSGABE_SCHNELL if schnell else AUSGABE))
     ausgabe.mkdir(parents=True, exist_ok=True)
@@ -139,6 +248,12 @@ def main(schnell=False, ausgabe=None, abstaende=None):
         for cm in abstaende:
             bericht = abstandsversuch(cm, g, epochen, seeds)
             (ausgabe / f"abstand_{cm:g}cm.json").write_text(json.dumps(bericht, indent=1))
+        return ausgabe
+    if schrott:                                # zehn statt acht Klassen, daher mehr Trainingskörner
+        g = dict(g, train=g["train"] * 5 // 4, schrott=g["test"] * 4)
+        bericht, netz = schrottversuch(g, epochen, seeds)
+        (ausgabe / "schrott.json").write_text(json.dumps(bericht, indent=1, ensure_ascii=False))
+        torch.save(netz.state_dict(), ausgabe / "cnn_schrott.pt")
         return ausgabe
     folie, roh, netz = experiment("Dünne Folie", FOLIE, MESSZEITEN_TEST, g, epochen, seeds)
     gummi, _, _ = experiment("Gummiband", GUMMI, [0.010], g, epochen, 1)
@@ -154,8 +269,11 @@ if __name__ == "__main__":
     p.add_argument("--schnell", action="store_true", help="kleiner Probelauf")
     p.add_argument("--ausgabe", metavar="ORDNER", help="Zielordner (sonst ergebnisse/ bzw. ergebnisse_schnell/)")
     p.add_argument("--abstand", metavar="CM", type=float, nargs="+", help="Abstandsversuch statt des Hauptlaufs")
+    p.add_argument("--schrott", action="store_true", help="Schrottversuch statt des Hauptlaufs")
     a = p.parse_args()
-    ordner = main(a.schnell, a.ausgabe, a.abstand)
+    if a.schrott and a.abstand:
+        p.error("--schrott und --abstand bitte einzeln starten")
+    ordner = main(a.schnell, a.ausgabe, a.abstand, a.schrott)
     import abbildungen
-    (abbildungen.abstand if a.abstand else abbildungen.alle)(ordner)
+    (abbildungen.abstand if a.abstand else abbildungen.schrott if a.schrott else abbildungen.alle)(ordner)
     print(f"\nGespeichert in {ordner}")

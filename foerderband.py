@@ -26,11 +26,31 @@ SIGMA = STRAHL_FWHM / 2.355
 # Klassen: vier reine Metalle und vier Mischungen, wie sie in Elektronik vorkommen
 KLASSEN = ["Cu", "Ta", "Au", "Nd", "Cu-Au", "Cu-Ta", "Ta-Au", "NdFeB"]
 
+# --- Schrottversuch: vergoldetes Kupfer, Fremdmaterial und ungleiche Häufigkeiten -------------
+GOLDSCHICHT = (0.1e-4, 5e-4)     # cm: 0,1 bis 5 µm Gold auf Kupfer, log-gleichverteilt (Annahme)
+SONSTIGES = {                    # Massenanteile, jedes Material gleich häufig (Annahme)
+    "Stahl": {"Fe": 0.70, "Cr": 0.19, "Ni": 0.11},
+    "Messing": {"Cu": 0.63, "Zn": 0.37},
+    "Lot bleihaltig": {"Sn": 0.63, "Pb": 0.37},
+    "Lot bleifrei": {"Sn": 0.995, "Cu": 0.005},                      # ohne Ag
+    "Aluminium": {"Al": 1.0},
+    "Glas": {"Si": 0.252, "Al": 0.074, "Ca": 0.157, "O": 0.517},     # E-Glas aus Leiterplatten, ohne B und Mg
+    "Kunststoff": {"C": 0.95, "O": 0.05},                            # ohne H, streut dadurch etwas zu schwach
+}
+KLASSEN_SCHROTT = KLASSEN + ["Cu vergoldet", "Sonstiges"]
+# Anteil der Klassen an der Zahl der Körner. FREI GEWÄHLT, um seltene Wertstoffe nachzubilden, nicht gemessen.
+SCHROTT = {"Cu": 0.25, "Ta": 0.01, "Au": 0.005, "Nd": 0.001, "Cu-Au": 0.01, "Cu-Ta": 0.002, "Ta-Au": 0.002,
+           "NdFeB": 0.02, "Cu vergoldet": 0.05, "Sonstiges": 0.65}
+
 
 def zusammensetzung(klasse, rng):
     """Massenanteile in der Reihenfolge von physik.ELEMENTE."""
     w = dict.fromkeys(ELEMENTE, 0.0)
-    if klasse == "NdFeB":                               # Magnet: Nd2Fe14B mit etwas Streuung
+    if klasse == "Cu vergoldet":                        # nur der Kern, die Schicht kommt in Foerderband.lauf dazu
+        w["Cu"] = 1.0
+    elif klasse in SONSTIGES:
+        w.update(SONSTIGES[klasse])
+    elif klasse == "NdFeB":                               # Magnet: Nd2Fe14B mit etwas Streuung
         w["Nd"], w["B"] = rng.uniform(0.27, 0.33), 0.01
         w["Fe"] = 1 - w["Nd"] - w["B"]
     elif "-" in klasse:                                 # Zweistoffmischung, 10 bis 90 Gew.-%
@@ -43,10 +63,14 @@ def zusammensetzung(klasse, rng):
 
 
 class Foerderband:
-    """Eine Spur Körner unter dem Strahl. band: Material aus physik, abstand: mittlerer freier Abstand (cm)."""
+    """Eine Spur Körner unter dem Strahl. band: Material aus physik, abstand: mittlerer freier Abstand (cm).
 
-    def __init__(self, band=FOLIE, abstand=ABSTAND):
-        self.abstand = abstand
+    klassen: Liste der Materialien; haeufigkeit: ihre Anteile als Dictionary, sonst alle gleich häufig.
+    """
+
+    def __init__(self, band=FOLIE, abstand=ABSTAND, klassen=KLASSEN, haeufigkeit=None):
+        self.abstand, self.klassen = abstand, klassen
+        self.haeufigkeit = None if haeufigkeit is None else np.array([haeufigkeit[k] for k in klassen])
         self.anlage = Roentgenanlage(band)
         kupfer = np.eye(len(ELEMENTE))[:1]
         referenz = self.anlage.korn(kupfer, np.array([0.1 * 2 / 3]), np.array([np.pi / 4 * 0.1**2]))
@@ -64,11 +88,27 @@ class Foerderband:
 
         rauschen=False liefert die erwarteten Zählungen statt gewürfelter (für die Bayes-Grenze).
         """
-        klasse = rng.integers(len(KLASSEN), size=n)
-        anteile = np.array([zusammensetzung(KLASSEN[k], rng) for k in klasse])
+        if self.haeufigkeit is None:
+            klasse = rng.integers(len(self.klassen), size=n)
+        else:
+            klasse = rng.choice(len(self.klassen), size=n, p=self.haeufigkeit)
+        material = np.array(self.klassen, dtype=object)[klasse]      # bei "Sonstiges" das genaue Material
+        if "Sonstiges" in self.klassen:
+            fremd = rng.integers(len(SONSTIGES), size=n)
+            material = np.where(material == "Sonstiges", np.array(list(SONSTIGES), dtype=object)[fremd], material)
+        anteile = np.array([zusammensetzung(m, rng) for m in material])
         d = np.exp(rng.uniform(np.log(KORN_MIN), np.log(KORN_MAX), n))
         form_f, form_d = rng.uniform(0.7, 1.3, n), rng.uniform(0.6, 1.4, n)   # unrunde Körner
-        rate = self.anlage.korn(anteile, 2 / 3 * d * form_d, np.pi / 4 * d**2 * form_f) * self.skala
+        dicke, flaeche = 2 / 3 * d * form_d, np.pi / 4 * d**2 * form_f
+        rate = self.anlage.korn(anteile, dicke, flaeche)
+        gold = np.zeros(n)
+        if "Cu vergoldet" in self.klassen:
+            j = np.flatnonzero(material == "Cu vergoldet")
+            gold[j] = np.exp(rng.uniform(*np.log(GOLDSCHICHT), n))[j]
+            if len(j):
+                au = np.tile(np.eye(len(ELEMENTE))[ELEMENTE.index("Au")], (len(j), 1))
+                rate[j] = self.anlage.korn(anteile[j], dicke[j], flaeche[j], schicht=(au, gold[j]))
+        rate = rate * self.skala
 
         luecke = (d[1:] + d[:-1]) / 2 + rng.exponential(self.abstand, n - 1)
         x = np.r_[0, np.cumsum(luecke)]
@@ -83,6 +123,7 @@ class Foerderband:
         if rauschen:
             spektren = rng.poisson(spektren)
         return dict(spektrum=spektren.astype(np.float32), klasse=klasse, durchmesser=d * 10, anteile=anteile,
+                    material=material.astype(str), goldschicht=gold * 1e4,       # Schichtdicke in µm
                     messzeit=np.full(n, messzeit), laenge=np.full(n, x[-1] / (n - 1)))
 
     @staticmethod

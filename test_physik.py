@@ -4,6 +4,7 @@ import xraydb
 
 import foerderband as fb
 import physik as ph
+from main import goldschwelle
 
 ANLAGE = ph.Roentgenanlage()
 REIN = np.eye(len(ph.ELEMENTE))
@@ -11,7 +12,8 @@ REIN = np.eye(len(ph.ELEMENTE))
 
 def test_staerkste_linie_liegt_richtig():
     """Der höchste Peak muss an der Tabellenenergie von Kα bzw. Lα liegen."""
-    soll = {"Cu": 8046, "Ta": 8146, "Au": 9713, "Nd": 5228, "Fe": 6405}
+    soll = {"Cu": 8046, "Ta": 8146, "Au": 9713, "Nd": 5228, "Fe": 6405,
+            "Ni": 7478, "Zn": 8637, "Sn": 3444, "Pb": 10551, "Cr": 5415, "Ca": 3692}
     for el, energie in soll.items():
         s = ANLAGE.korn(REIN[[ph.ELEMENTE.index(el)]], np.array([0.05]), np.array([1.0]))[0]
         assert abs(ph.KANAL_E[s.argmax()] - energie) <= 30, el
@@ -69,6 +71,45 @@ def test_klassen_und_anteile():
     rng = np.random.default_rng(0)
     for k in fb.KLASSEN:
         assert abs(sum(fb.zusammensetzung(k, rng)) - 1) < 1e-9
+
+
+def test_goldschicht():
+    """Ohne Dicke ändert die Schicht nichts, sehr dick sieht das Korn wie reines Gold aus."""
+    cu, au = REIN[[0]], REIN[[ph.ELEMENTE.index("Au")]]
+    dicke, flaeche = np.array([0.05]), np.ones(1)
+    mit = lambda d: ANLAGE.korn(cu, dicke, flaeche, schicht=(au, np.array([d])))
+    assert np.allclose(mit(0.0), ANLAGE.korn(cu, dicke, flaeche))
+    assert np.allclose(mit(0.05), ANLAGE.korn(au, dicke, flaeche), rtol=1e-3)
+    kupfer, gold = abs(ph.KANAL_E - 8046) < 100, abs(ph.KANAL_E - 9713) < 100
+    reihe = np.array([[mit(d)[0, k].sum() for k in (kupfer, gold)] for d in (0.0, 1e-4, 3e-4, 1e-3)])
+    assert (np.diff(reihe[:, 0]) < 0).all() and (np.diff(reihe[:, 1]) > 0).all()
+
+
+def test_schicht_gleich_zerlegtes_korn():
+    """Ein Goldkorn, in Schicht und Kern zerlegt, muss dasselbe Spektrum liefern wie am Stück."""
+    au = REIN[[ph.ELEMENTE.index("Au")]]
+    ganz = ANLAGE.korn(au, np.array([4e-4]), np.ones(1))
+    geteilt = ANLAGE.korn(au, np.array([3e-4]), np.ones(1), schicht=(au, np.array([1e-4])))
+    assert np.allclose(ganz, geteilt)
+
+
+def test_schrott():
+    """Anteile stimmen, seltene Klassen sind selten, nur vergoldete Körner haben eine Schicht."""
+    assert abs(sum(fb.SCHROTT.values()) - 1) < 1e-9 and list(fb.SCHROTT) == fb.KLASSEN_SCHROTT
+    assert all(abs(sum(m.values()) - 1) < 1e-9 for m in fb.SONSTIGES.values())
+    band = fb.Foerderband(klassen=fb.KLASSEN_SCHROTT, haeufigkeit=fb.SCHROTT)
+    lauf = band.lauf(1000, 0.01, np.random.default_rng(0))
+    name = np.array(fb.KLASSEN_SCHROTT)[lauf["klasse"]]
+    assert 0.60 < (name == "Sonstiges").mean() < 0.70
+    assert ((lauf["goldschicht"] > 0) == (name == "Cu vergoldet")).all()
+    assert set(lauf["material"][name == "Sonstiges"]) == set(fb.SONSTIGES)
+
+
+def test_goldschwelle():
+    """Die Schwelle nimmt so viele Körner wie möglich, ohne die geforderte Precision zu verletzen."""
+    q, gold = np.array([0.9, 0.8, 0.7, 0.6, 0.5]), np.array([1, 1, 0, 1, 0], bool)
+    assert goldschwelle(q, gold, 0.75) == 0.6 and goldschwelle(q, gold, 1.0) == 0.8
+    assert goldschwelle(q, ~gold, 0.9) == np.inf
 
 
 def test_abstand_aendert_nur_die_lage():

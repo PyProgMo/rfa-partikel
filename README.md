@@ -14,6 +14,7 @@ python test_physik.py        # prüft die Physik, wenige Sekunden
 python main.py --schnell     # Probelauf, unter 1 min
 python main.py               # voller Lauf, ca. 15 min auf 2 CPU-Kernen
 python main.py --abstand 1.5 3 5 10   # Abstandsversuch: Erkennung gegen Durchsatz
+python main.py --schrott     # Schrottversuch: vergoldete Körner, Fremdmaterial, seltenes Gold
 ```
 
 Formeln, Aufbau des Codes, Einstellungen und bekannte Fehler: [DOKUMENTATION.md](DOKUMENTATION.md)
@@ -80,6 +81,34 @@ Genauigkeit des CNN, für jeden Abstand neu trainiert, Mittel aus drei Startwert
   50 ms mit kleinem Abstand etwa gleich gut.
 - **Neu trainieren bringt wenig.** Das CNN, das nur 1,5 cm Abstand kennt, ist höchstens 1,4 Punkte schlechter.
 
+### Vergoldete Körner, Fremdmaterial und seltenes Gold
+
+![Schrottversuch](ergebnisse/schrott.png)
+
+Bis hier waren alle Körner durchgehend homogen und alle Klassen gleich häufig. Dieser Versuch ergänzt Kupfer mit
+0,1 bis 5 µm Gold und eine Klasse „Sonstiges“ (Stahl, Messing, zwei Lote, Aluminium, Glas, Kunststoff). Getestet wird
+mit 40.000 Körnern in einem **frei angenommenen** Gemisch: 65 % Sonstiges, 25 % Cu, 5 % vergoldetes Cu, 0,5 % Au.
+Alles bei 10 ms und 1,5 cm Abstand.
+
+Reines Gold unter Körnern ab 1 mm, Mittel aus drei Startwerten (altes CNN: einer):
+
+| Verfahren | Als Au sortiert und wirklich Au | Gefundener Anteil des Goldes |
+|---|---|---|
+| altes CNN, kennt nur die acht Klassen | 10 % | 82 % |
+| neu trainiert mit zehn Klassen | 38 % | 85 % |
+| dazu auf die Häufigkeiten umgerechnet | 100 % | 20 % |
+| dazu eigene Schwelle für Gold | 89 % (82 bis 95 %) | 77 % (68 bis 87 %) |
+
+- **Das alte CNN ist für echtes Material unbrauchbar.** Ab 1 mm hält es 84 % der vergoldeten Kupferkörner für eine
+  Cu-Au-Legierung und jedes Stahlkorn für einen NdFeB-Magneten.
+- **Neu trainieren reicht nicht, die Entscheidungsschwelle zählt mit.** Weil Gold selten ist, machen schon wenige falsche
+  Treffer die Goldfraktion unrein. Die Schwelle wurde auf eigenen Bandläufen gewählt, nicht auf dem Test.
+- **Kleine Körner bleiben schwierig.** Über alle Größen sind mit Schwelle 83 % der als Au sortierten Körner Gold, aber nur
+  35 % des Goldes werden gefunden.
+- **Dicke Schichten lassen sich kaum erkennen.** Bis 0,7 µm erkennt das neue CNN knapp 90 % der vergoldeten Körner ab 1 mm,
+  über 1,9 µm nur 18 %. Gold lässt die eigene Strahlung nur aus wenigen µm Tiefe heraus.
+- **Die Zahlen gelten nur für dieses Gemisch.** Mit anderen Häufigkeiten ändern sich Precision und beste Schwelle.
+
 ## Was simuliert wird
 
 ![Beispielspektren](ergebnisse/spektren.png)
@@ -116,20 +145,23 @@ als der Detektor auflöst. Getrennt werden sie über die übrigen Linien, etwa T
 
 - **Zählrate frei gewählt:** 50.000 Zählungen/s für ein 1-mm-Kupferkorn. Davon hängen alle
   Prozentzahlen ab. Eine stärkere Röhre oder mehr Detektorfläche wirkt wie eine längere Messzeit.
-- **Körner sind homogene Platten.** Echte Körner sind geschichtet, beschichtet, oxidiert und rau.
+- **Körner sind Platten, im Hauptversuch homogen.** Echte Körner sind geschichtet, oxidiert und rau. Der Schrottversuch
+  kennt nur Gold direkt auf Kupfer. Echte Kontakte haben dazwischen meist eine Nickelschicht.
 - **Nur Primäranregung.** Au-Linien regen in Cu-Au zusätzlich Cu an, das fehlt.
 - **Kein Schattenwurf** des Korns auf das Band, das überschätzt den Untergrund bei großen Körnern.
 - **Fester Strahlfleck** von 4 mm. Ein kleinerer Fleck würde kleinen Körnern vermutlich helfen.
 - **Weitere Annahmen:** Anteil der Rh-Linien, Zn- und Fe-Spuren im Band, Totzeit, Drift.
-- **Keine anderen Materialien:** Kunststoff, Glas, Lot, Stahl und Aluminium kommen nicht vor.
-- **Gleich häufige Klassen.** In echtem Handy-Granulat sind Au, Ta und Nd selten.
+- **Andere Materialien nur im Schrottversuch,** dort mit je einer festen Zusammensetzung.
+- **Häufigkeiten nicht gemessen.** Im Hauptversuch sind alle Klassen gleich häufig, im Schrottversuch frei angenommen.
 
 ## Nächste Schritte
 
-1. Klasse „Sonstiges“ und realistische Häufigkeiten ergänzen, dann Precision und Recall je Klasse.
-2. Massenanteile statt Klassen vorhersagen (Regression).
-3. Kamerabild (Größe, Farbe) als zweite Eingabe.
-4. Mit wenigen echten Spektren prüfen, wie weit die Simulation trägt.
+1. Mit wenigen echten Spektren prüfen, wie weit die Simulation trägt, und die Zählrate eichen.
+2. Kamerabild (Größe, Farbe) als zweite Eingabe. Das Spektrum allein verrät nicht, ob ein schwaches Signal von einem
+   kleinen Metallkorn oder von einem großen Kunststoffkorn kommt.
+3. Häufigkeiten aus echtem Granulat in `foerderband.SCHROTT` eintragen.
+4. Nickelschicht unter dem Gold ergänzen.
+5. Massenanteile oder Schichtdicke statt Klassen vorhersagen (Regression).
 
 ## Lizenz
 
